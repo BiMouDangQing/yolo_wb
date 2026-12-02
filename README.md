@@ -206,6 +206,11 @@ python tools/extract_images.py -i ./A -o ./out --keep-structure --conflict prefi
 ## 📖 文档
 
 - [QT 前端使用说明](md/QT前端使用说明.md)：各标签页详细用法
+- [标注转换](md/标注转换.md)：VOC/ISAT/YOLO/COCO/labelImg 五格式任意互转
+- [标注合并](md/标注合并.md)：多目录同名不同内容合并
+- [视频抽帧](md/视频抽帧.md)：按间隔秒抽帧输出图片（支持 .dav）
+- [预测标注](md/预测标注.md)：模型推理生成标签
+- [标签筛选](md/标签筛选.md)：按图片清单移动标签
 - [图片提取](md/图片提取.md)：多层嵌套文件夹提取图片的详细用法
 - [YOLO 训练图片预处理流程](md/YOLO训练图片预处理流程.md)：训练前预处理思路
 - [项目结构说明](md/项目结构说明.md)：代码组织与新增功能约定
