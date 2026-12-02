@@ -149,6 +149,7 @@ class QualityModule(QtWidgets.QWidget):
             "检测模糊、过暗、过曝的低质量图片。\n"
             "模糊阈值越大越严格；过暗阈值与过曝比例同理。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

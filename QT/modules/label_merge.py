@@ -160,6 +160,7 @@ class LabelMergeModule(QtWidgets.QWidget):
             "会把 C 的框的 class_id 改成 B 的 id，并从 classes.txt 删除 C，\n"
             "C 之后所有类别的 id 自动前移，框的 txt 同步更新（id 完整重新绑定）。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

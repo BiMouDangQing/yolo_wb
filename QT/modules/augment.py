@@ -1,4 +1,4 @@
-"""数据增强模块：对图片（及对应 YOLO 标签）做常见的数据增强。
+﻿"""数据增强模块：对图片（及对应 YOLO 标签）做常见的数据增强。
 
 支持两大类增强：
 
@@ -162,36 +162,68 @@ APPLY = {
 }
 
 
+def transform_point(x, y, key):
+    """把一个归一化坐标点按几何增强映射到新位置。"""
+    if key == "hflip":
+        return 1.0 - x, y
+    if key == "vflip":
+        return x, 1.0 - y
+    if key == "rot90":      # 顺时针 90°
+        return 1.0 - y, x
+    if key == "rot180":
+        return 1.0 - x, 1.0 - y
+    if key == "rot270":     # 逆时针 90°
+        return y, 1.0 - x
+    return x, y
+
+
 def transform_yolo_line(line, key):
     """对 YOLO 标签一行做几何变换，返回新行文本。
 
-    行格式：`class cx cy w h`（归一化 0~1）。
+    支持两种行格式（坐标均为归一化 0~1）：
+
+    - 检测框 `class cx cy w h`（5 个字段），旋转 90/270 时宽高互换；
+    - 分割多边形 `class x1 y1 x2 y2 ...`（>=6 个字段且为偶数个坐标），
+      逐点套用同一套映射，点数与顺序保持不变。
+
     水平翻转 / 垂直翻转 / 旋转 90 / 180 / 270 的坐标映射如下，
-    其余 key 原样返回。
+    其余 key、无法解析或格式非法的行原样返回。
     """
     parts = line.split()
     if len(parts) < 5:
         return line
     cls = parts[0]
     try:
-        cx, cy, w, h = (float(x) for x in parts[1:5])
+        vals = [float(x) for x in parts[1:]]
     except ValueError:
         return line
 
-    if key == "hflip":
-        cx = 1.0 - cx
-    elif key == "vflip":
-        cy = 1.0 - cy
-    elif key == "rot90":      # 顺时针 90°
-        cx, cy, w, h = 1.0 - cy, cx, h, w
-    elif key == "rot180":
-        cx, cy = 1.0 - cx, 1.0 - cy
-    elif key == "rot270":     # 逆时针 90°
-        cx, cy, w, h = cy, 1.0 - cx, h, w
-    else:
-        return line
+    if len(vals) == 4:
+        cx, cy, w, h = vals
+        if key == "hflip":
+            cx = 1.0 - cx
+        elif key == "vflip":
+            cy = 1.0 - cy
+        elif key == "rot90":      # 顺时针 90°
+            cx, cy, w, h = 1.0 - cy, cx, h, w
+        elif key == "rot180":
+            cx, cy = 1.0 - cx, 1.0 - cy
+        elif key == "rot270":     # 逆时针 90°
+            cx, cy, w, h = cy, 1.0 - cx, h, w
+        else:
+            return line
+        return f"{cls} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}"
 
-    return f"{cls} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}"
+    if len(vals) >= 6 and len(vals) % 2 == 0:
+        if key not in GEO_KEYS:
+            return line
+        pts = []
+        for i in range(0, len(vals), 2):
+            x, y = transform_point(vals[i], vals[i + 1], key)
+            pts.append(f"{x:.6f} {y:.6f}")
+        return cls + " " + " ".join(pts)
+
+    return line
 
 
 class AugmentWorker(QtCore.QThread):
@@ -340,6 +372,7 @@ class AugmentModule(QtWidgets.QWidget):
             "对图片批量做数据增强，每个勾选的增强方式对每张原图生成一张新图。\n"
             "几何增强（翻转 / 旋转）会同步变换 YOLO 标签；色彩与噪声增强标签不变。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

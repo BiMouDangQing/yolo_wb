@@ -168,6 +168,7 @@ class LabelRemapModule(QtWidgets.QWidget):
             "A / B 可填「类别名称」（如 0-apple）或「数字 ID」（如 0），\n"
             "会自动读 labels 目录下的 classes.txt 解析；只改匹配到 A 的框，其余不变。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

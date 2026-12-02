@@ -145,6 +145,7 @@ class OverexposureModule(QtWidgets.QWidget):
             "对过曝图片做高光压缩，降低整体亮度。\n"
             "强度越大压暗越明显，建议 30~70。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

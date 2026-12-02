@@ -9,6 +9,9 @@
 各模块通过 load(section) / save(section, data) 读写自己的配置，
 不同 section 互不干扰（选择文件夹时按模块隔离记忆）。
 每次 save 会同时把旧值追加进历史，便于回看「之前几次」的参数。
+
+界面状态（如上次打开的功能页、侧栏分组折叠状态）用 save_state(section, data)：
+合并写入但不追加历史，避免高频状态挤占历史窗口。
 """
 
 import json
@@ -53,6 +56,20 @@ def save(section, data):
     _write_all(all_data)
     if prev != data:
         _append_history(section, data)
+
+
+def save_state(section, data):
+    """保存界面状态类配置：合并写入，但不追加历史记录。
+
+    与 save() 的区别是不写历史快照——像「记住上次打开的页面」这类
+    高频变化的状态会迅速挤占 HISTORY_LIMIT 条历史窗口。
+    """
+    all_data = _read_all()
+    current = all_data.get(section)
+    merged = dict(current) if isinstance(current, dict) else {}
+    merged.update(data)
+    all_data[section] = merged
+    _write_all(all_data)
 
 
 def _history_file(section):

@@ -95,6 +95,7 @@ class LabelRenameModule(QtWidgets.QWidget):
             "只改 classes.txt 里的类别名，框的 class_id 保持不变（类别位置不变），\n"
             "「名称 → id」的绑定关系会自动正确更新。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

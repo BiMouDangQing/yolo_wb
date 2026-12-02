@@ -90,7 +90,10 @@ class PreviewBrowser(QtWidgets.QWidget):
             QtWidgets.QSizePolicy.Ignored,
             QtWidgets.QSizePolicy.Ignored,
         )
-        label.setStyleSheet("background:#f0f0f0; border:1px solid #ccc;")
+        label.setStyleSheet(
+            "background:#FAFBF7; border:1px dashed #D3D8CC;"
+            " border-radius:6px; color:#8A9186; font-size:12px;"
+        )
         return label
 
     def set_data(self, items, labels=None):

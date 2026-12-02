@@ -260,6 +260,7 @@ class MissLabelModule(QtWidgets.QWidget):
             "用模型对图片批量推理，把「模型框出来了、但标签 txt 里没有」的框\n"
             "挑出来作为疑似漏标，人工确认后补框，可有效提升 recall。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

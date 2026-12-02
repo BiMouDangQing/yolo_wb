@@ -249,6 +249,7 @@ class RenameModule(QtWidgets.QWidget):
             "可同步重命名同名标签（.txt / .json / .xml / .yaml / .csv），保证图片与标签配对不丢失。\n"
             "若图片目录为空/不存在，会自动切换为「仅重命名标签」模式（原地重命名标签目录下的文件）。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

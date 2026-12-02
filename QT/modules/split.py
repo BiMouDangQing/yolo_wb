@@ -179,6 +179,7 @@ class SplitModule(QtWidgets.QWidget):
             "按比例把图片随机切分为 train / val / test。\n"
             "提供 labels 目录时，会同步切分同名 .txt 标签（YOLO 格式）。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

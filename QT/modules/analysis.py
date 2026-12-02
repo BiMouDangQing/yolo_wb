@@ -257,6 +257,7 @@ class AnalysisModule(QtWidgets.QWidget):
             "扫描 images 目录，统计每张图片的标注情况与各类别框数量，\n"
             "可选剔除未标注图片，并生成数据集分析 CSV。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

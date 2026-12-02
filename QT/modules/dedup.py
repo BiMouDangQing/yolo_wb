@@ -154,6 +154,7 @@ class DedupModule(QtWidgets.QWidget):
             "扫描文件夹，用感知哈希找出重复/高度相似的图片，每组保留第一张。\n"
             "汉明距离阈值越小越严格（0=完全相同才算重复）。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

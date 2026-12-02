@@ -275,6 +275,7 @@ class LabelCheckModule(QtWidgets.QWidget):
             "检测 YOLO 标签（.txt）的格式与几何硬伤：格式错误、越界框、\n"
             "零/负宽高、极小框、巨框、空标签、类别 ID 越界，并生成异常明细 CSV。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

@@ -146,6 +146,7 @@ class UnderexposureModule(QtWidgets.QWidget):
             "对过暗图片提亮、恢复暗部细节。\n"
             "强度越大提亮越明显，建议 30~70。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

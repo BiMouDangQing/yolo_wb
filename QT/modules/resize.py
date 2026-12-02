@@ -198,6 +198,7 @@ class ResizeModule(QtWidgets.QWidget):
             "把图片缩放到指定尺寸（最长边，默认 1280），生成新数据集，保留 polygon 标签。\n"
             "YOLO 标签为归一化坐标，等比缩放后标签值不变，因此标签直接原样复制。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

@@ -1,4 +1,4 @@
-"""XML 标注转 YOLO 模块：把 Pascal VOC / LabelImg 的 XML 标注转成 YOLO txt，并筛选无标注图片。
+﻿"""XML 标注转 YOLO 模块：把 Pascal VOC / LabelImg 的 XML 标注转成 YOLO txt，并筛选无标注图片。
 
 复用 tools/xml2yolo.py 中的解析与转换函数，后台 QThread 执行，避免阻塞界面。
 """
@@ -66,11 +66,11 @@ class Xml2YoloWorker(QtCore.QThread):
     log = Signal(str)
     progress = Signal(int, int)  # (当前进度, 总数)
     previews = Signal(object, object)  # (缩略图列表, 文件名列表)
-    finished = Signal(int, int, int)  # (转换数, 失败数, 无标注数)
+    finished = Signal(int, int, int, int)  # (转换数, 失败数, 无标注数, 验证异常数)
 
     def __init__(self, images_dir, xml_dir, labels_dir, unlabeled_dir,
                  classes, move_unlabeled, no_unlabeled, format="xml",
-                 out_format="detect", parent=None):
+                 out_format="detect", edit_user="", parent=None):
         super().__init__(parent)
         self.images_dir = images_dir
         self.xml_dir = xml_dir
@@ -81,8 +81,13 @@ class Xml2YoloWorker(QtCore.QThread):
         self.no_unlabeled = no_unlabeled
         self.format = format
         self.out_format = out_format  # detect / seg
+        self.edit_user = edit_user  # labelImg 输出的 lastEditUser 标注人
 
     def run(self):
+        if self.format == "isat2labelimg":
+            self._run_labelimg()
+            return
+
         if self.format == "isat":
             mod = _load_tools_module("isat2yolo")
             ext = ".JSON"
@@ -101,17 +106,19 @@ class Xml2YoloWorker(QtCore.QThread):
         read_image_size = mod.read_image_size
         to_yolo_line = mod.to_yolo_seg_line if is_seg else mod.to_yolo_line
         resolve_classes = mod.resolve_classes
+        verify_roundtrip = mod.verify_roundtrip
+        repair_lines = mod.repair_lines
 
         images_dir = Path(self.images_dir).expanduser()
         if not images_dir.is_dir():
             self.log.emit(f"图片目录不存在：{images_dir}")
-            self.finished.emit(0, 0, 0)
+            self.finished.emit(0, 0, 0, 0)
             return
 
         xml_dir = Path(self.xml_dir).expanduser() if self.xml_dir else images_dir
         if not xml_dir.is_dir():
             self.log.emit(f"{fmt_name} 目录不存在：{xml_dir}")
-            self.finished.emit(0, 0, 0)
+            self.finished.emit(0, 0, 0, 0)
             return
 
         # 收集图片
@@ -122,7 +129,7 @@ class Xml2YoloWorker(QtCore.QThread):
         }
         if not images:
             self.log.emit("图片目录中没有找到图片。")
-            self.finished.emit(0, 0, 0)
+            self.finished.emit(0, 0, 0, 0)
             return
 
         # 收集并解析标注文件
@@ -132,7 +139,7 @@ class Xml2YoloWorker(QtCore.QThread):
         )
         if not xml_files:
             self.log.emit(f"没有找到 {fmt_name} 标注文件。")
-            self.finished.emit(0, 0, 0)
+            self.finished.emit(0, 0, 0, 0)
             return
 
         records = []
@@ -151,9 +158,12 @@ class Xml2YoloWorker(QtCore.QThread):
             labels_dir.mkdir(parents=True, exist_ok=True)
 
         ok = fail = 0
+        verify_ok = verify_bad = 0
+        repaired_count = 0
         thumbs = []
         thumb_labels = []
         annotated_stems = set(failed_stems)  # 解析失败的文件不参与无标注筛选
+        verify_failed_dir = (labels_dir if labels_dir else xml_dir) / "verify_failed"
         for i, (xml_path, filename, width, height, boxes) in enumerate(records, 1):
             self.progress.emit(i, len(records))
 
@@ -189,13 +199,44 @@ class Xml2YoloWorker(QtCore.QThread):
                 self.log.emit(f"[无标注] {xml_path.name}（0 个有效框）")
                 continue
 
-            dst = (labels_dir / (xml_path.stem + ".txt")) if labels_dir else xml_path.with_suffix(".txt")
-            dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
             ok += 1
             annotated_stems.add(xml_path.stem)
             if filename:
                 annotated_stems.add(Path(filename).stem)
-            self.log.emit(f"[成功] {xml_path.name} -> {dst.name}（{len(lines)} 个框）")
+
+            # 验证：反算 YOLO 行与原始标注对比，量化偏差
+            verify_roundtrip = mod.verify_roundtrip
+            img_size = None
+            img_path = images.get(xml_path.stem)
+            if img_path:
+                try:
+                    img_size = read_image_size(img_path)
+                except Exception:
+                    img_size = None
+            matched, total, max_err, details = verify_roundtrip(
+                lines, boxes, width, height, is_seg, img_size=img_size)
+            if details:
+                # 尝试用图片显示尺寸重新归一化，自动修复「尺寸不匹配」导致的偏移
+                repaired = repair_lines(lines, boxes, width, height, img_size, is_seg, class_map)
+                if repaired is not None:
+                    lines, matched, total, max_err = repaired
+                    repaired_count += 1
+                    dst = (labels_dir / (xml_path.stem + ".txt")) if labels_dir else xml_path.with_suffix(".txt")
+                    self.log.emit(f"[已修复] {xml_path.name}: 按图片显示尺寸 {int(img_size[0])}x{int(img_size[1])} 重新归一化，"
+                                  f"重新验证 {matched}/{total} 框通过（最大偏差 {max_err:.2f}px）")
+                else:
+                    verify_bad += 1
+                    self.log.emit(f"[验证异常] {xml_path.name}: {'; '.join(details)}")
+                    # 异常标签隔离到 verify_failed/ 目录，避免混入正常 labels
+                    verify_failed_dir.mkdir(parents=True, exist_ok=True)
+                    dst = verify_failed_dir / (xml_path.stem + ".txt")
+                    self.log.emit(f"          已隔离到: {dst}（不写入正常 labels）")
+            else:
+                verify_ok += 1
+                dst = (labels_dir / (xml_path.stem + ".txt")) if labels_dir else xml_path.with_suffix(".txt")
+                self.log.emit(f"[成功] {xml_path.name} -> {dst.name}（{len(lines)} 个框）")
+                self.log.emit(f"[验证通过] {xml_path.name}: {matched}/{total} 框坐标一致（最大偏差 {max_err:.2f}px）")
+            dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
             img_path = images.get(xml_path.stem)
             if img_path:
@@ -251,7 +292,63 @@ class Xml2YoloWorker(QtCore.QThread):
             self.previews.emit(thumbs, thumb_labels)
 
         self.log.emit(f"\n完成：转换 {ok} 张标注，失败 {fail} 张。")
-        self.finished.emit(ok, fail, unlabeled_count)
+        self.log.emit(f"验证：通过 {verify_ok} 个，自动修复 {repaired_count} 个，异常 {verify_bad} 个。")
+        if verify_bad:
+            self.log.emit(f"异常标签已隔离到: {verify_failed_dir}（未写入正常 labels）。")
+        self.finished.emit(ok, fail, unlabeled_count, verify_bad)
+
+    def _run_labelimg(self):
+        """ISAT JSON → labelImg JSON：复用 tools/isat2labelimg.py，附带转换后校验。"""
+        mod = _load_tools_module("isat2labelimg")
+
+        images_dir = Path(self.images_dir).expanduser()
+        if not images_dir.is_dir():
+            self.log.emit(f"图片目录不存在：{images_dir}")
+            self.finished.emit(0, 0, 0, 0)
+            return
+
+        json_dir = Path(self.xml_dir).expanduser() if self.xml_dir else images_dir
+        if not json_dir.is_dir():
+            self.log.emit(f"标注 JSON 目录不存在：{json_dir}")
+            self.finished.emit(0, 0, 0, 0)
+            return
+
+        out_dir = Path(self.labels_dir).expanduser() if self.labels_dir else None
+
+        def on_preview(img_path, shapes):
+            try:
+                img = imread_unicode(img_path)
+                if img is None:
+                    return
+                overlay = draw_segments(img, [(s["label"], [c for pt in s["points"] for c in pt])
+                                              for s in shapes])
+                thumbs.append(make_thumb_bgr(overlay))
+                thumb_labels.append(f"{img_path.name}（{len(shapes)} 个标注）")
+            except Exception as exc:  # noqa: BLE001
+                self.log.emit(f"缩略图生成失败：{img_path}（{exc}）")
+
+        thumbs = []
+        thumb_labels = []
+        try:
+            stats = mod.convert(
+                json_dir=json_dir,
+                images_dir=images_dir,
+                out_dir=out_dir,
+                classes=self.classes,
+                overwrite=True,
+                log=self.log.emit,
+                progress=self.progress.emit,
+                preview=on_preview,
+                edit_user=self.edit_user or None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.log.emit(f"[失败] 转换异常：{exc}")
+            self.finished.emit(0, 0, 0, 0)
+            return
+
+        if thumbs:
+            self.previews.emit(thumbs, thumb_labels)
+        self.finished.emit(stats["ok"], stats["fail"], stats["skipped"], stats["verify_bad"])
 
 
 class Xml2YoloModule(QtWidgets.QWidget):
@@ -268,8 +365,10 @@ class Xml2YoloModule(QtWidgets.QWidget):
 
         hint = QtWidgets.QLabel(
             "把 Pascal VOC / LabelImg 的 XML 标注，或 ISAT 的 JSON 标注转成 YOLO txt，\n"
-            "并筛选出没有标注的图片到单独文件夹。"
+            "并筛选出没有标注的图片到单独文件夹。\n"
+            "标注格式选「ISAT JSON → labelImg JSON」时，改为输出 labelImg（X-AnyLabeling）JSON 标注。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
@@ -279,6 +378,7 @@ class Xml2YoloModule(QtWidgets.QWidget):
         self.format_combo = QtWidgets.QComboBox()
         self.format_combo.addItem("Pascal VOC (XML)", "xml")
         self.format_combo.addItem("ISAT (JSON)", "isat")
+        self.format_combo.addItem("ISAT JSON → labelImg JSON", "isat2labelimg")
         self.format_combo.currentIndexChanged.connect(self._on_format_changed)
         fmt_row.addWidget(self.format_combo)
         fmt_row.addSpacing(16)
@@ -319,7 +419,8 @@ class Xml2YoloModule(QtWidgets.QWidget):
 
         # labels 目录
         lbl_row = QtWidgets.QHBoxLayout()
-        lbl_row.addWidget(QtWidgets.QLabel("labels 目录:"))
+        self.labels_label = QtWidgets.QLabel("labels 目录:")
+        lbl_row.addWidget(self.labels_label)
         self.labels_edit = QtWidgets.QLineEdit()
         self.labels_edit.setPlaceholderText("留空表示写到 xml 旁边")
         lbl_row.addWidget(self.labels_edit, 1)
@@ -359,6 +460,16 @@ class Xml2YoloModule(QtWidgets.QWidget):
         cls_row.addWidget(self.classes_edit, 1)
         layout.addLayout(cls_row)
 
+        # 标注人（仅 labelImg 输出模式使用，写入 lastEditUser）
+        user_row = QtWidgets.QHBoxLayout()
+        self.user_label = QtWidgets.QLabel("标注人 lastEditUser:")
+        user_row.addWidget(self.user_label)
+        self.user_edit = QtWidgets.QLineEdit()
+        self.user_edit.setPlaceholderText("留空表示写入空串（可之后在标注工具里修改）")
+        user_row.addWidget(self.user_edit, 1)
+        layout.addLayout(user_row)
+        self.user_row = user_row
+
         # 翻页预览（带框标注）
         self.browser = PreviewBrowser(dual=False)
         layout.addWidget(self.browser)
@@ -389,13 +500,33 @@ class Xml2YoloModule(QtWidgets.QWidget):
         layout.addWidget(self.log_view)
 
     def _on_format_changed(self):
-        is_isat = self.format_combo.currentData() == "isat"
+        mode = self.format_combo.currentData()
+        is_isat = mode in ("isat", "isat2labelimg")
+        is_labelimg = mode == "isat2labelimg"
         if is_isat:
             self.xml_label.setText("ISAT JSON 目录:")
             self.xml_edit.setPlaceholderText("ISAT JSON 标注目录（留空表示与图片同目录）")
         else:
             self.xml_label.setText("xml 目录:")
             self.xml_edit.setPlaceholderText("留空表示与图片同目录")
+
+        # labelImg 输出模式下「输出格式 / 无标注筛选」不适用
+        self.out_format_combo.setEnabled(not is_labelimg)
+        self.unlabeled_edit.setEnabled(not is_labelimg)
+        self.no_unl_check.setEnabled(not is_labelimg)
+        self.move_combo.setEnabled(not is_labelimg)
+        # 标注人仅 labelImg 输出模式有意义
+        self.user_edit.setEnabled(is_labelimg)
+        self.user_label.setEnabled(is_labelimg)
+        self.labels_edit.setPlaceholderText(
+            "labelImg JSON 输出目录（留空表示写到输入 JSON 旁边）" if is_labelimg
+            else "留空表示写到 xml 旁边"
+        )
+        if is_labelimg:
+            self.no_unl_check.setChecked(True)
+            self.labels_label.setText("输出目录:")
+        else:
+            self.labels_label.setText("labels 目录:")
 
     def _pick_images(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(self, "选择 images 目录")
@@ -426,6 +557,7 @@ class Xml2YoloModule(QtWidgets.QWidget):
         fidx = self.format_combo.findData(fmt)
         if fidx >= 0:
             self.format_combo.setCurrentIndex(fidx)
+        self._on_format_changed()
         out_fmt = cfg.get("out_format", "detect")
         oidx = self.out_format_combo.findData(out_fmt)
         if oidx >= 0:
@@ -435,6 +567,7 @@ class Xml2YoloModule(QtWidgets.QWidget):
         self.labels_edit.setText(cfg.get("labels_dir", ""))
         self.unlabeled_edit.setText(cfg.get("unlabeled_dir", ""))
         self.classes_edit.setText(cfg.get("classes", ""))
+        self.user_edit.setText(cfg.get("edit_user", ""))
         self.no_unl_check.setChecked(bool(cfg.get("no_unlabeled", False)))
         move = cfg.get("move", False)
         idx = self.move_combo.findData(move)
@@ -449,6 +582,7 @@ class Xml2YoloModule(QtWidgets.QWidget):
             "labels_dir": self.labels_edit.text().strip(),
             "unlabeled_dir": self.unlabeled_edit.text().strip(),
             "classes": self.classes_edit.text().strip(),
+            "edit_user": self.user_edit.text().strip(),
             "move": self.move_combo.currentData(),
             "no_unlabeled": self.no_unl_check.isChecked(),
             "format": self.format_combo.currentData(),
@@ -459,6 +593,11 @@ class Xml2YoloModule(QtWidgets.QWidget):
         images_dir = self.images_edit.text().strip()
         if not images_dir:
             QtWidgets.QMessageBox.warning(self, "提示", "请选择 images 目录。")
+            return
+
+        mode = self.format_combo.currentData()
+        if mode == "isat2labelimg" and not (self.xml_edit.text().strip() or images_dir):
+            QtWidgets.QMessageBox.warning(self, "提示", "请选择 ISAT JSON 标注目录。")
             return
 
         self._persist_config()
@@ -479,6 +618,7 @@ class Xml2YoloModule(QtWidgets.QWidget):
             classes=self.classes_edit.text().strip(),
             move_unlabeled=self.move_combo.currentData(),
             no_unlabeled=self.no_unl_check.isChecked(),
+            edit_user=self.user_edit.text().strip(),
         )
         self._worker.log.connect(self._append_log)
         self._worker.progress.connect(self._on_progress)
@@ -497,9 +637,23 @@ class Xml2YoloModule(QtWidgets.QWidget):
     def _on_previews(self, items, labels):
         self.browser.set_data(items, labels)
 
-    def _on_finished(self, ok, fail, unlabeled):
+    def _on_finished(self, ok, fail, unlabeled, verify_bad):
         self.start_btn.setEnabled(True)
+        if self.format_combo.currentData() == "isat2labelimg":
+            msg = f"转换完成：成功 {ok} 个，失败 {fail} 个，跳过 {unlabeled} 个。"
+            if verify_bad:
+                msg += (f"\n\n⚠ 有 {verify_bad} 个标注验证异常，已隔离到 verify_failed/ 目录"
+                        f"（未写入正常输出）。请检查尺寸与坐标后重新转换。")
+                QtWidgets.QMessageBox.warning(self, "完成（含验证异常）", msg)
+            else:
+                QtWidgets.QMessageBox.information(self, "完成", msg)
+            return
+
         msg = f"转换完成：成功 {ok} 张，失败 {fail} 张。"
         if not self.no_unl_check.isChecked():
             msg += f"\n筛选出无标注图片 {unlabeled} 张。"
-        QtWidgets.QMessageBox.information(self, "完成", msg)
+        if verify_bad:
+            msg += f"\n\n⚠ 有 {verify_bad} 个标注验证异常，已隔离到 verify_failed/ 目录（未写入正常 labels）。请检查后重新转换。"
+            QtWidgets.QMessageBox.warning(self, "完成（含验证异常）", msg)
+        else:
+            QtWidgets.QMessageBox.information(self, "完成", msg)

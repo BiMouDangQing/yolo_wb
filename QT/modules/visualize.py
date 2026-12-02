@@ -267,6 +267,7 @@ class VisualizeModule(QtWidgets.QWidget):
             "把 YOLO 标签（检测框 / 分割多边形）绘制到图片上，方便肉眼检查标注。\n"
             "自动识别标签格式，类别名优先读 classes.txt，支持中文显示。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

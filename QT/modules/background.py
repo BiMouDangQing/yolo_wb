@@ -222,6 +222,7 @@ class BackgroundModule(QtWidgets.QWidget):
             "背景图不足时用随机数据增强（翻转/旋转/亮度/对比度/噪声）扩充，保留原始分辨率、\n"
             "复制到 images，并生成同名「空（0 字节）」标签文件到 labels。建议占比 5~10%。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

@@ -195,6 +195,7 @@ class AssembleModule(QtWidgets.QWidget):
             "输出目录/images/{train,val,test} 与 输出目录/labels/{train,val,test}。\n"
             "每个子集内图片与标签支持「同目录混放」或「images/labels 分开」两种布局。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

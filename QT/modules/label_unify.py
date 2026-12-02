@@ -120,6 +120,7 @@ class LabelUnifyModule(QtWidgets.QWidget):
             "把 YOLO 标签文件里所有框的类别 ID 统一改成指定类别（做单类别检测）。\n"
             "只改每行第一列的类别 ID，框坐标保持不变。"
         )
+        hint.setObjectName("pageHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
