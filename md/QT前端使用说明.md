@@ -47,10 +47,13 @@ python qt.py
 | 20 | 标签映射 | 标注处理 | `QT/modules/label_remap.py` | 把类别 A 的框改成类别 B（可填名称或 ID） |
 | 21 | 类别重命名 | 标注处理 | `QT/modules/label_rename.py` | 把类别名称 A 改成 B（只改 classes.txt） |
 | 22 | 类别合并 | 标注处理 | `QT/modules/label_merge.py` | 把类别 C 合并到 B，框 id 重排 |
-| 23 | 图片缩放 | 图像处理 | `QT/modules/resize.py` | 把图片缩放到指定尺寸（最长边），保留 polygon 标签 |
-| 24 | 标签可视化 | 数据集构建 | `QT/modules/visualize.py` | 把 YOLO 标签（框/多边形）绘制到图片上 |
-| 25 | 图片提取 | 图像处理 | `QT/modules/extract.py` | 把多层嵌套文件夹里的图片（可含标签）提取到目标文件夹 |
-| 26 | 视频抽帧 | 图像处理 | `QT/modules/video_extract.py` | 按间隔秒从视频抽帧输出图片 |
+| 23 | 标签删除 | 标注处理 | `QT/modules/label_delete.py` | 删除指定类别的所有框并重排 id |
+| 24 | 标签挑选 | 标注处理 | `QT/modules/label_pick.py` | 筛选含指定类别的图片，批量预览 |
+| 25 | 图片缩放 | 图像处理 | `QT/modules/resize.py` | 把图片缩放到指定尺寸（最长边），保留 polygon 标签 |
+| 26 | 标签可视化 | 数据集构建 | `QT/modules/visualize.py` | 把 YOLO 标签（框/多边形）绘制到图片上 |
+| 27 | 图片提取 | 图像处理 | `QT/modules/extract.py` | 把多层嵌套文件夹里的图片（可含标签）提取到目标文件夹 |
+| 28 | 视频处理 | 图像处理 | `QT/modules/video_process.py` | DAV 转 MP4，并检测丢帧，支持批量 |
+| 29 | 视频抽帧 | 图像处理 | `QT/modules/video_extract.py` | 按间隔秒从视频抽帧输出图片 |
 
 ---
 
@@ -342,7 +345,31 @@ python tools/label_filter.py -i ./images -l ./labels -o ./out --ext json
 - 选好 labels 目录后会自动加载类别名到下拉框。
 - 适合「把多个细分类别归并成一个」的场景。
 
-### 4.22 图片缩放
+### 4.22 标签删除
+
+删除 YOLO 数据集里指定类别的所有框，并自动重排 class_id。
+
+- labels 目录（必填，需含 `classes.txt`）、待删除类别（名称或 ID，自动读 classes.txt 解析）。
+- 过程：删除所有 class_id == 目标类别的框，从 `classes.txt` 删除该类别行，之后的类别 id 前移并同步更新所有 txt。
+- 支持「原地修改」或「输出到新目录」。
+- 命令行版本 `tools/label_delete.py`：
+  ```bash
+  python tools/label_delete.py -i ./labels --cls 1-LightBruise
+  python tools/label_delete.py -i ./labels -o ./labels_new --cls 1
+  ```
+
+### 4.23 标签挑选
+
+筛选出「含有指定类别」的图片，批量预览带框标注。
+
+- images 目录（必填）、labels 目录（留空自动检测 images 同级 labels）、目标类别（名称或 ID）。
+- 扫描所有 YOLO txt，找出含目标类别的图片，绘制带框预览，翻页查看。
+- 命令行版本 `tools/label_pick.py`：
+  ```bash
+  python tools/label_pick.py -i ./images -l ./labels --cls 2-Puncture
+  ```
+
+### 4.24 图片缩放
 
 把图片缩放到指定尺寸（最长边，默认 1280），生成新数据集并保留 polygon 标签。
 
@@ -352,7 +379,7 @@ python tools/label_filter.py -i ./images -l ./labels -o ./out --ext json
 - 输出结构（保持相对路径镜像）：`输出目录/images/<相对路径>` 与 `输出目录/labels/<相对路径>`。
 - 支持预览：翻页对比「原图 / 缩放后」。
 
-### 4.23 标签可视化
+### 4.25 标签可视化
 
 把 YOLO 标签（检测框 / 分割多边形）绘制到图片上，方便肉眼检查标注是否正确。
 
@@ -362,7 +389,7 @@ python tools/label_filter.py -i ./images -l ./labels -o ./out --ext json
 - 不同类别用不同颜色，标签文字带背景框；线宽、字号随图片尺寸自适应。
 - 输出保持相对路径镜像，支持预览「原图 / 标注后」。
 
-### 4.24 图片提取
+### 4.26 图片提取
 
 把一个多层嵌套文件夹（`A/子文件夹/子文件夹/图片`）里的图片提取到目标文件夹，便于把分散存放的图片收集到一起。
 
@@ -384,7 +411,21 @@ python tools/label_filter.py -i ./images -l ./labels -o ./out --ext json
 - 支持预览提取结果。
 - 对应的命令行版本错误写入 stderr、正常摘要写入 stdout，退出码 `0`=成功 / `1`=有失败 / `130`=Ctrl+C 中断，详见 `md/图片提取.md`。
 
-### 4.25 视频抽帧
+### 4.27 视频处理
+
+把 DAV（海康威视录像）批量转成常规 MP4，并检测丢帧。
+
+- **输入视频**：单个视频文件或视频文件夹（递归扫描 `.dav` 等视频格式）。
+- **输出目录**（必填）：转换后的 MP4 保存位置，命名与源视频同名（`.mp4`）。
+- **丢帧检测**：逐帧写出后核对「声明总帧数 − 实际写出帧数」，日志报告丢帧数与丢帧率；
+  截断视频（声明帧数远大于真实可读内容）会正确报出丢帧比例。
+- 命令行版本 `tools/video_process.py`：
+  ```bash
+  python tools/video_process.py -i ./video.dav -o ./out
+  python tools/video_process.py -i ./videos -o ./out
+  ```
+
+### 4.28 视频抽帧
 
 输入一个视频（或视频文件夹），按指定间隔（秒）每隔 x 秒抽一帧，输出为图片到指定目录。
 

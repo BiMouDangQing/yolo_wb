@@ -98,6 +98,27 @@ def _img_for(images, file_name):
     return None
 
 
+def _resolve_image(images, filename, fallback_stem, log, src_name):
+    """解析标注对应的图片；提供了 images 目录时校验存在性。
+
+    返回 (resolved_filename, img_path)：
+        - 未提供 images 目录 → (filename, None)，不校验（纯格式转换）
+        - 提供了但找不到 → (None, None)，调用方应跳过
+        - 找到 → (真实图片名, 图片路径)
+    """
+    if not images:
+        return filename, None
+    img = _img_for(images, filename)
+    if img is None and fallback_stem:
+        img = (_img_for(images, fallback_stem + ".jpg")
+               or _img_for(images, fallback_stem)
+               or _img_for(images, fallback_stem + ".png"))
+    if img is None:
+        log(f"[跳过] 找不到对应图片：{src_name}")
+        return None, None
+    return img.name, img
+
+
 def _size_for(declared_w, declared_h, images, file_name, log=print):
     """确定尺寸：优先标注声明，缺失回退图片。返回 (w, h) 或 (None, None)。"""
     if declared_w and declared_h:
@@ -319,6 +340,10 @@ def read_voc(xml_dir, images_dir=None, log=print):
     for xml in sorted(xml_dir.rglob("*.xml")):
         root = ET.parse(xml).getroot()
         filename = (root.findtext("filename") or "").strip() or (xml.stem + ".jpg")
+        # 提供了 images 目录时，找不到对应图片则跳过（孤立标签不转换）
+        filename, img = _resolve_image(images, filename, xml.stem, log, xml.name)
+        if filename is None:
+            continue
         width = height = None
         size_el = root.find("size")
         if size_el is not None:
@@ -365,12 +390,11 @@ def read_isat(json_dir, images_dir=None, log=print):
         info = data.get("info") or {}
         filename = str(info.get("name") or "").strip() or (jp.stem + ".jpg")
         # info.name 可能是过期的旧文件名（图片已按 json stem 重命名），
-        # 优先用 images 目录里真实存在的图片名，保证后续按 stem 能找到图片。
-        img = _img_for(images, filename)
-        if img is None:
-            img = _img_for(images, jp.stem + ".jpg") or _img_for(images, jp.stem)
-        if img is not None:
-            filename = img.name
+        # 优先用 images 目录里真实存在的图片名；提供了 images 目录时，
+        # 找不到对应图片则跳过（孤立标签不转换）。
+        filename, img = _resolve_image(images, filename, jp.stem, log, jp.name)
+        if filename is None:
+            continue
         w, h = _size_for(info.get("width"), info.get("height"), images, filename, log)
         if w is None:
             log(f"[跳过] 缺少尺寸信息：{jp.name}")
@@ -422,6 +446,10 @@ def read_labelimg(json_dir, images_dir=None, log=print):
             log(f"[跳过] 非 labelImg 格式（无 shapes）：{jp.name}")
             continue
         filename = str(data.get("imagePath") or "").strip() or (jp.stem + ".jpg")
+        # 提供了 images 目录时，找不到对应图片则跳过（孤立标签不转换）
+        filename, img = _resolve_image(images, filename, jp.stem, log, jp.name)
+        if filename is None:
+            continue
         w, h = _size_for(data.get("imageWidth"), data.get("imageHeight"),
                          images, filename, log)
         if w is None:

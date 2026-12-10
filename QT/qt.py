@@ -27,9 +27,10 @@ from modules.dedup import DedupModule
 from modules.extract import ExtractModule
 from modules.label_check import LabelCheckModule
 from modules.label_convert import LabelConvertModule
-from modules.label_convert import LabelConvertModule
+from modules.label_delete import LabelDeleteModule
 from modules.label_filter import LabelFilterModule
 from modules.label_merge import LabelMergeModule
+from modules.label_pick import LabelPickModule
 from modules.label_remap import LabelRemapModule
 from modules.label_rename import LabelRenameModule
 from modules.label_unify import LabelUnifyModule
@@ -44,6 +45,7 @@ from modules.split import SplitModule
 from modules.underexposure import UnderexposureModule
 from modules.visualize import VisualizeModule
 from modules.video_extract import VideoExtractModule
+from modules.video_process import VideoProcessModule
 from modules.white_balance import WhiteBalanceModule
 
 # 项目根目录下的 logo 图片
@@ -402,10 +404,13 @@ MODULES = [
     LabelRemapModule,
     LabelRenameModule,
     LabelMergeModule,
+    LabelDeleteModule,
+    LabelPickModule,
     ResizeModule,
     VisualizeModule,
     ExtractModule,
     VideoExtractModule,
+    VideoProcessModule,
 ]
 
 
@@ -417,17 +422,18 @@ NAV_GROUPS = [
         "标注合并",
         "标注质检",
         "标签筛选",
+        "标签挑选",
         "漏标检测",
         "预测标注",
         "类别合并",
         "标签统一",
         "标签映射",
         "类别重命名",
+        "标签删除",
     ]),
     ("图像处理", [
         "图片转换",
         "图片提取",
-        "视频抽帧",
         "图片重命名",
         "图片缩放",
         "图片去重",
@@ -435,6 +441,10 @@ NAV_GROUPS = [
         "过曝处理",
         "过暗处理",
         "白平衡",
+    ]),
+    ("视频", [
+        "视频处理",
+        "视频抽帧",
     ]),
     ("数据集构建", [
         "数据集切分",

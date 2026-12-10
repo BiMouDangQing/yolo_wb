@@ -59,6 +59,33 @@ def _video_info(cap):
     return fps, frame_count, width, height, duration
 
 
+def _probe_readable_frames(cap, declared_frames):
+    """探测真实可读的帧数（DAV 声明帧数可能大于实际可解码内容）。
+
+    视频完整时：读最后一帧成功，直接返回 declared_frames（代价极小）。
+    视频截断/损坏时：用二分定位最后一个可读帧，返回可读帧数。
+    """
+    import cv2
+    n = int(declared_frames)
+    if n <= 0:
+        return 0
+    cap.set(cv2.CAP_PROP_POS_FRAMES, n - 1)
+    ok, frame = cap.read()
+    if ok and frame is not None:
+        return n
+    # 二分找最后一个可读帧
+    lo, hi = 0, n - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        cap.set(cv2.CAP_PROP_POS_FRAMES, mid)
+        ok, frame = cap.read()
+        if ok and frame is not None:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo + 1
+
+
 def extract_frames(video_path, out_dir, interval=5, fmt="jpg", prefix="frame_",
                    log=print, progress=None):
     """从单个视频每隔 interval 秒抽一帧，输出到 out_dir。
@@ -67,6 +94,9 @@ def extract_frames(video_path, out_dir, interval=5, fmt="jpg", prefix="frame_",
 
     抽帧定位：按「目标时间点 = i * interval 秒」计算对应帧号 = round(t * fps)，
     用 CAP_PROP_POS_FRAMES 精确定位到该帧，避免逐帧解码带来的累积误差。
+
+    截断/损坏处理：先探测真实可读帧数（而非信声明帧数），超出真实可读范围的
+    最后一个抽帧点会兜底抽取真实最后一帧，不会连续跳过。
     """
     import cv2
 
@@ -86,15 +116,29 @@ def extract_frames(video_path, out_dir, interval=5, fmt="jpg", prefix="frame_",
         cap.release()
         return None
 
+    # 探测真实可读帧数（截断视频的声明帧数不可信）
+    readable = _probe_readable_frames(cap, frame_count)
+    if readable < frame_count:
+        missing = frame_count - readable
+        # 只差少量结尾帧属于正常抖动，不提示；截断明显时才提示「损坏」
+        if missing > max(2, frame_count * 0.01):
+            log(f"[提示] 视频声明 {frame_count} 帧（{duration:.1f}s），实际可读 {readable} 帧"
+                f"（{readable / fps:.1f}s），后半段可能损坏，将按可读范围抽帧。")
+    # 用真实可读帧数重算有效时长
+    effective_duration = readable / fps if fps > 0 else 0.0
+    last_readable_idx = max(0, readable - 1)
+
     ext = IMG_FORMATS.get(fmt.lower(), ".jpg")
     stem = video_path.stem
-    # 计算抽帧时间点（含 0 秒起点）
+    # 计算抽帧时间点（含 0 秒起点），都 clamp 到可读范围内
     times = []
     t = 0.0
-    while t <= duration + 1e-6:
+    while t <= effective_duration + 1e-6:
         times.append(t)
         t += interval
-    # 去重：末帧可能与 duration 重合
+    # 若最后一个点没落在可读末帧（因浮点/边界），补一个末帧兜底点
+    if times and round(times[-1], 6) < round(effective_duration, 6):
+        times.append(round(effective_duration, 6))
     times = [round(t, 6) for t in times]
 
     saved = 0
@@ -103,12 +147,8 @@ def extract_frames(video_path, out_dir, interval=5, fmt="jpg", prefix="frame_",
         if progress:
             progress(i + 1, total)
         frame_idx = int(round(t * fps))
-        frame_idx = min(frame_idx, max(0, frame_count - 1))
-        cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            # 定位失败回退：逐帧读到目标
-            ok, frame = _read_at_frame(cap, frame_idx, frame_count)
+        frame_idx = min(frame_idx, last_readable_idx)
+        ok, frame = _read_frame_robust(cap, frame_idx, readable)
         if not ok or frame is None:
             log(f"[跳过] 第 {t:.1f}s（帧 {frame_idx}）读取失败")
             continue
@@ -122,6 +162,31 @@ def extract_frames(video_path, out_dir, interval=5, fmt="jpg", prefix="frame_",
 
     cap.release()
     return saved, frame_count, duration, width, height
+
+
+def _read_frame_robust(cap, frame_idx, frame_count):
+    """读取指定帧；失败时向前递减重试（DAV 结尾帧经常读不到）。
+
+    结尾抽帧点若因帧号越界/边界读不到，会向前回退到真实可读的最后一帧，
+    保证结尾帧不丢失，而不是直接跳过。
+    """
+    import cv2
+    idx = min(int(frame_idx), max(0, int(frame_count) - 1))
+    cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+    ok, frame = cap.read()
+    if ok and frame is not None:
+        return True, frame
+    # 回退重试：最多向前回退 5 帧
+    for back in range(1, 6):
+        retry = idx - back
+        if retry < 0:
+            break
+        cap.set(cv2.CAP_PROP_POS_FRAMES, retry)
+        ok, frame = cap.read()
+        if ok and frame is not None:
+            return True, frame
+    # 仍失败：从头逐帧兜底到目标（定位彻底失效时）
+    return _read_at_frame(cap, idx, frame_count)
 
 
 def _read_at_frame(cap, target_idx, frame_count):
