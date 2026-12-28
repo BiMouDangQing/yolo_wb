@@ -4,6 +4,77 @@
 
 ---
 
+## 2026-12-24
+
+### 修复：数据集切分 / 汇总生成的 data.yaml 类别未映射
+
+- **问题**：`data.yaml` 的 `names` 只取界面手填内容，从不读取源数据的 `classes.txt`；`names` 留空时写出占位 `["class0","class1","class2"]`，导致「数据集划分的 yaml 文件的类别没有映射到」。
+- **改动**：`QT/modules/split.py`、`tools/assemble.py` 各新增 `_find_classes_txt` / `_names_from_classes_txt` / `_is_default_names` / `_save_classes_txt` 四个模块级辅助函数，规则一致：
+  - `names` 留空，或恰为占位序列（`class0` / `class0,class1,...`）时，视为未指定 → 自动读取 `classes.txt`（在 labels 目录本身、上一级、再上一级查找）；读不到再回退占位名。
+  - 用户显式填写非占位类别名时优先级最高，不被覆盖（向后兼容）。
+  - `nc = len(names)`；成功读到类别时把 `classes.txt` 同步复制到输出目录 `labels/classes.txt`（已存在则不覆盖），供下游读 `labels/classes.txt` 的模块使用。
+  - 读取用 `utf-8-sig`，剔除 Windows 写出的 BOM；日志打印实际采用的类别。
+- **实测验证**：真实数据（`C:\data\organ\test\新建文件夹`，`labels_dir=.../yolo`，`names=""`，`nc=3`）跑完整切分 → `data.yaml` 输出 `nc: 3` / `names: ["lunkuo", "guodi", "qibu"]`，并生成 `out/labels/classes.txt`；显式 `names` 用例（`apple,pear` / `a,b,c`）不被覆盖；无 `classes.txt` 时正确回退占位。
+
+---
+
+## 2026-12-23
+
+### 新增：预测模块「直接拉伸」预处理（适配非 letterbox 模型）
+
+- **目的**：适配按「直接 resize 拉伸到 320×320」训练的 RKNN 重导出 ONNX，解决默认 letterbox（等比缩放 + 灰边）导致非方形图检不出目标的问题。
+- **改动**：`tools/predict_labels.py` 新增 `predict_stretch()`，临时 monkeypatch `ultralytics.data.augment.LetterBox` 令 `scale_fill=True` 并传 `imgsz=320`，`finally` 恢复原 `__init__`；`convert()` / `filter_images()` / `map_images()` 三个核心各加 `--stretch` 开关。
+- **前端**：`QT/modules/predict_{labels,filter,map}.py` 三个模块各加「直接拉伸到 320×320」复选框，worker 透传 + 配置持久化。
+- **实测验证**：用极端非方形图 `lg.png`（51×183）对比——默认 letterbox 出 0 框，勾选 stretch 后出 10 框（conf 0.854~0.974）；`LetterBox.__init__` 在 stretch 后正确恢复，无污染。
+
+### 新增：RKNN ONNX 转标准格式脚本（`tools/rknn_to_onnx.py`）
+
+- **目的**：解决 RKNN 导出的非标准 YOLO11 检测 ONNX 无法被 ultralytics 直接加载的问题（9 个输出 vs 标准单输出）。
+- **逆向结论**：源模型输出为 3 尺度 × 每尺度 3 输出（box `[1,64,sc,sc]` 未解码 DFL 分布、cls `[1,3,sc,sc]` 已 sigmoid、conf 冗余可丢弃），stride=[8,16,32]。
+- **转换逻辑**：去掉源模型 9 个 output → 追加 DFL softmax 解码 + dist2bbox（xywh×stride）+ 三尺度 concat → 产出标准单输出 `output0 [1,4+nc,2100]`；常量（reg_max=16、nc=3、stride、anchors=2100）从源输出形状自动推断。
+- **metadata**：写入 `task=detect`、`names`（占位 class0/1/2，可用 `--names` 覆盖）、`imgsz=[320,320]`、`nc=3`。
+- **CLI**：`--input/--output/--names`；脚本内自带 onnxruntime 自验证（形状 + 数值 + 出框）。
+- **产物**：`tools/yolo11s-detect_320_standard.onnx`（已验证 ultralytics 加载 + GPU 推理出 10 框，最高 conf=0.979）。
+
+### 环境修复（`yolo_data` conda 环境）
+
+- 安装 `onnxruntime-gpu==1.23.2`（CUDAExecutionProvider 可用）、补齐 `onnx==1.23.2`；numpy 修复至 2.2.6（曾因误装 onnx 中途失败损坏）。
+
+---
+
+## 2026-12-18
+
+### 新增：预测映射（`tools/predict_map.py`、`QT/modules/predict_map.py`、`QT/qt.py`）
+
+- **目的**：新增「预测映射」功能，把模型预测结果（框 + 置信度）绘制到图片上，可选叠加真实标签做对比。
+- **核心逻辑**（`tools/predict_map.py`）：`map_images()` 复用 `predict_labels` 的模型加载与框提取、`visualize` 的标签解析与中文字体绘制；预测框绿色（含置信度 2 位小数）、真实标签红色（检测框矩形 / 分割多边形）；输出保留 images 相对路径结构，中文路径安全读写。
+- **前端**（`QT/modules/predict_map.py`）：模型/图片/输出/置信度/标签文件夹（可选）五项输入，完成后 `PreviewBrowser(dual=True)` 并排预览「原图 | 绘制结果」。
+- **导航**（`QT/qt.py`）：「预测」分组新增「预测映射」。
+- **配置**：新增 `predict_map` 节（model_path / images_dir / out_dir / conf / labels_dir）。
+
+---
+
+### 新增：预测筛选区间比较（`QT/modules/predict_filter.py`、`tools/predict_filter.py`）
+
+- **目的**：给「预测筛选」的比较方式从三种（大于 / 小于 / 等于）扩展到五种，新增「区间内」「区间外」两种双阈值匹配。
+- **区间内（between）**：`lo < value < hi`；**区间外（outside）**：`value < lo 或 value > hi`。
+- **第二阈值**：新增 `conf2`（默认 0.75），前端「第二阈值」QDoubleSpinBox，仅区间比较时启用；边界自动按 `lo=min(conf,conf2)`、`hi=max(conf,conf2)` 归一化，避免阈值填反。
+- **CLI**：新增 `--conf2`；`--compare` 可选值扩为 `greater/less/equal/between/outside`。
+- **配置**：`predict_filter` 节新增 `conf2` 持久化。
+
+---
+
+### 新增：预测筛选 + 侧栏「预测」分组（`QT/qt.py`、`QT/modules/predict_filter.py`、`tools/predict_filter.py`）
+
+- **目的**：新增「预测筛选」模块，用模型推理按置信度筛选命中图片，并与「预测标注」一起收纳进独立的「预测」侧栏分组。
+- **容器收纳**：`NAV_GROUPS` 新增「预测」分组，收纳「预测标注」「预测筛选」两项；「预测标注」从「标注处理」分组移除。
+- **预测筛选**：导入模型 → 递归收集图片 → 逐图推理取所有框最大置信度作为代表值 → 按「大于 / 小于 / 等于」与阈值比较 → 命中图片复制或移动到输出目录（同名冲突自动加 `_1`、`_2` 后缀，移动模式下源即目标时跳过）。
+- **前端**：`QT/modules/predict_filter.py`，QThread worker，配置持久化（`predict_filter` 节），完成后弹窗汇总并日志输出命中文件名。
+- **CLI**：`tools/predict_filter.py`，`--model/-m`、`--images/-i`、`--out/-o`、`--conf/-c`、`--compare`、`--mode`。
+- **配置**：新增 `config/history/predict_filter.json`（`{}`）；更新 `md/预测标注.md` 补充预测筛选说明。
+
+---
+
 ## 2026-12-09
 
 ### 调整：侧栏新增「视频」分组，视频功能从「图像处理」独立出来（`QT/qt.py`）

@@ -25,6 +25,51 @@ def _transfer(src, dst, mode):
         shutil.copy2(src, dst)
 
 
+def _find_classes_txt(labels_dir):
+    """在 labels 目录本身、上一级、再上一级查找 classes.txt，返回路径；找不到返回 None。"""
+    d = Path(labels_dir).expanduser()
+    for _ in range(3):
+        p = d / "classes.txt"
+        if p.is_file():
+            return p
+        if d.parent == d:
+            break
+        d = d.parent
+    return None
+
+
+def _names_from_classes_txt(labels_dir):
+    """返回 (类别名列表, classes.txt 路径)；找不到或读不到返回 ([], None)。"""
+    p = _find_classes_txt(labels_dir)
+    if p is None:
+        return [], None
+    try:
+        # utf-8-sig：等价 utf-8，但会剔除 Windows 工具写出的 BOM，避免首个类名带 \ufeff
+        lines = p.read_text(encoding="utf-8-sig", errors="ignore").splitlines()
+    except OSError:
+        return [], None
+    return [ln.strip() for ln in lines if ln.strip()], p
+
+
+def _placeholder_names(n):
+    """占位类别名：class0, class1, ..."""
+    return [f"class{i}" for i in range(n)]
+
+
+def _is_default_names(names):
+    """空列表，或恰好等于占位序列 class0/class1/... 时，视为「用户未指定类别名」。"""
+    return not names or names == _placeholder_names(len(names))
+
+
+def _save_classes_txt(src, out):
+    """把 classes.txt 写到 out/labels/classes.txt；已存在则不覆盖。"""
+    dst = Path(out) / "labels" / "classes.txt"
+    if dst.exists():
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+
+
 def _find_label(p, root):
     txt = p.with_suffix(".txt")
     if txt.is_file():
@@ -122,9 +167,27 @@ def main() -> None:
                 print(f"[{subset}] 无标签：{src.name}")
 
     if not args.no_yaml:
-        names = [x.strip() for x in args.names.split(",") if x.strip()]
-        if not names:
-            names = [f"class{i}" for i in range(args.nc)]
+        user_names = [x.strip() for x in args.names.split(",") if x.strip()]
+        classes_src = None
+        if user_names and not _is_default_names(user_names):
+            names = user_names  # 用户显式指定优先，不覆盖
+        else:
+            # 依次尝试 train/val/test 的 root 下的 labels / yolo 子目录，再是 root 自身；谁的先找到用谁
+            candidates = [c for _s, r, _f in collected if r is not None
+                          for c in (r / "labels", r / "yolo", r)]
+            names = []
+            for cand in candidates:
+                found, src = _names_from_classes_txt(cand)
+                if found:
+                    names, classes_src = found, src
+                    break
+            if names:
+                print(f"已从 classes.txt 读取类别（{len(names)} 类）：" + ", ".join(names))
+            else:
+                names = _placeholder_names(args.nc)
+                print("未找到 classes.txt，回退占位类别名：" + ", ".join(names))
+        if classes_src is not None:
+            _save_classes_txt(classes_src, out)
         nc = len(names) if names else args.nc
         lines = [
             f"path: {out.as_posix()}",

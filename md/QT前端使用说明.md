@@ -260,6 +260,8 @@ python tools/label_filter.py -i ./images -l ./labels -o ./out --ext json
 - 模式：复制（保留原文件）/ 移动。
 - 随机种子：0 表示每次随机，其余数值可复现切分结果。
 - 可勾选「生成 data.yaml」，自动填 `nc` 与 `names`。
+- **类别名（names）留空或保持默认占位（`class0`）时，自动读取源数据 `classes.txt`**（在 labels 目录本身 / 上一级 / 再上一级查找），
+  并在输出目录同步生成 `labels/classes.txt`；读不到才回退 `class0,class1,...`。手填非占位类别名时以手填为准。
 - 预览：可翻页浏览数据集示例图片（前 200 张）。
 
 ### 4.15 背景添加
@@ -305,6 +307,8 @@ python tools/label_filter.py -i ./images -l ./labels -o ./out --ext json
 - 输出结构：`输出目录/images/{train,val,test}` 与 `输出目录/labels/{train,val,test}`。
 - 模式：复制（保留原文件）/ 移动（原文件转移）。
 - 可勾选「生成 data.yaml」，自动填 `nc` 与 `names`。
+- **类别名（names）留空或保持默认占位（`class0`）时，自动从各输入路径的 `labels` / `yolo` / 路径本身查找 `classes.txt`**，
+  取第一个找到的；并在输出目录同步生成 `labels/classes.txt`。读不到才回退 `class0,class1,...`；手填非占位类别名时以手填为准。
 - 缺失标签：图片找不到同名 `.txt` 时会记录并提示。
 
 ---

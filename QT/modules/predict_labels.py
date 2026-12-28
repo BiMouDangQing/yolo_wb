@@ -48,7 +48,7 @@ class PredictLabelsWorker(QtCore.QThread):
     finished = Signal(int, int)       # (成功数, 失败数)
 
     def __init__(self, model_path, images_dir, out_dir, fmt, conf,
-                 seg_as_detect, parent=None):
+                 seg_as_detect, stretch=False, parent=None):
         super().__init__(parent)
         self.model_path = model_path
         self.images_dir = images_dir
@@ -56,6 +56,7 @@ class PredictLabelsWorker(QtCore.QThread):
         self.fmt = fmt
         self.conf = conf
         self.seg_as_detect = seg_as_detect
+        self.stretch = stretch
 
     def run(self):
         mod = _load_tools_module("predict_labels")
@@ -67,6 +68,7 @@ class PredictLabelsWorker(QtCore.QThread):
                 fmt=self.fmt,
                 conf=self.conf,
                 seg_as_detect=self.seg_as_detect,
+                stretch=self.stretch,
                 log=self.log.emit,
                 progress=self.progress.emit,
             )
@@ -108,7 +110,10 @@ class PredictLabelsWorker(QtCore.QThread):
         import cv2
         for img_path in images[:200]:
             try:
-                result = model(str(img_path), conf=self.conf, verbose=False)[0]
+                if self.stretch:
+                    result = mod.predict_stretch(model, str(img_path), conf=self.conf)
+                else:
+                    result = model(str(img_path), conf=self.conf, verbose=False)[0]
             except Exception:  # noqa: BLE001
                 continue
             h, w = result.orig_shape[:2]
@@ -125,7 +130,7 @@ class PredictLabelsWorker(QtCore.QThread):
                     if len(pts_int) >= 3:
                         import numpy as np
                         arr = np.array(pts_int, dtype=np.int32).reshape(-1, 1, 2)
-                        cv2.polylines(img, [arr], True, (0, 255, 0), 2)
+                        cv2.polylines(img, [arr], True, (0, 255, 0), 1)
                 name_hint = f"{len(polys)} 个分割"
             else:
                 if is_seg and self.seg_as_detect:
@@ -134,10 +139,10 @@ class PredictLabelsWorker(QtCore.QThread):
                     boxes = result_to_boxes(result)
                 for cls, x1, y1, x2, y2, _conf in boxes:
                     cv2.rectangle(img, (int(x1), int(y1)), (int(x2), int(y2)),
-                                  (0, 255, 0), 2)
+                                  (0, 255, 0), 1)
                     nm = names.get(cls, str(cls))
                     cv2.putText(img, nm, (int(x1), max(10, int(y1) - 4)),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 1)
                 name_hint = f"{len(boxes)} 个检测框"
 
             thumbs.append(make_thumb_bgr(img))
@@ -227,6 +232,14 @@ class PredictLabelsModule(QtWidgets.QWidget):
             "导入的是分割模型时，勾选后不输出多边形，而是把每个分割结果转成外接矩形检测框。"
         )
         opt_row.addWidget(self.seg_detect_check)
+        opt_row.addSpacing(16)
+        self.stretch_check = QtWidgets.QCheckBox("直接拉伸到 320×320（适配 RKNN 等非 letterbox 模型）")
+        self.stretch_check.setChecked(False)
+        self.stretch_check.setToolTip(
+            "勾选后直接拉伸图片到 320×320 再推理（不进行 letterbox 等比缩放+灰边），"
+            "适配按固定尺寸直接 resize 训练的模型。"
+        )
+        opt_row.addWidget(self.stretch_check)
         opt_row.addStretch()
         layout.addLayout(opt_row)
 
@@ -289,6 +302,7 @@ class PredictLabelsModule(QtWidgets.QWidget):
             self.fmt_combo.setCurrentIndex(idx)
         self.conf_spin.setValue(float(cfg.get("conf", 0.25)))
         self.seg_detect_check.setChecked(bool(cfg.get("seg_as_detect", False)))
+        self.stretch_check.setChecked(bool(cfg.get("stretch", False)))
 
     def _persist_config(self):
         save_config("predict_labels", {
@@ -298,6 +312,7 @@ class PredictLabelsModule(QtWidgets.QWidget):
             "format": self.fmt_combo.currentData(),
             "conf": self.conf_spin.value(),
             "seg_as_detect": self.seg_detect_check.isChecked(),
+            "stretch": self.stretch_check.isChecked(),
         })
 
     def _start(self):
@@ -328,6 +343,7 @@ class PredictLabelsModule(QtWidgets.QWidget):
             fmt=self.fmt_combo.currentData(),
             conf=self.conf_spin.value(),
             seg_as_detect=self.seg_detect_check.isChecked(),
+            stretch=self.stretch_check.isChecked(),
         )
         self._worker.log.connect(self._append_log)
         self._worker.progress.connect(self._on_progress)

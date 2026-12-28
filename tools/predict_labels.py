@@ -47,6 +47,7 @@ OUT_DIR = ""        # 标签输出目录
 FORMAT = "yolo"     # yolo / yolo-seg / coco
 CONF = 0.25         # 置信度阈值
 SEG_AS_DETECT = False  # 分割模型输出检测框（开关）
+STRETCH = False        # 直接拉伸到 320×320（适配非 letterbox 模型）
 # ================================================================
 
 
@@ -57,6 +58,27 @@ def load_model(model_path):
     except ImportError as exc:
         raise SystemExit(f"缺少 ultralytics 依赖：{exc}") from exc
     return YOLO(model_path)
+
+
+def predict_stretch(model, img_path, conf=0.25, imgsz=320):
+    """用「直接拉伸到 imgsz×imgsz」的方式推理，返回 result 对象。
+
+    适配按固定尺寸直接 resize（非 letterbox）训练的模型（如 RKNN 重导出的 ONNX）。
+    通过临时 monkeypatch LetterBox 令 scale_fill=True，并在调用时显式传 imgsz。
+    imgsz 固定 320（该模型输入尺寸）。
+    """
+    import ultralytics.data.augment as A
+    orig_init = A.LetterBox.__init__
+
+    def patched(self, *a, **kw):
+        kw.setdefault("scale_fill", True)
+        orig_init(self, *a, **kw)
+
+    A.LetterBox.__init__ = patched
+    try:
+        return model(str(img_path), conf=conf, imgsz=imgsz, verbose=False)[0]
+    finally:
+        A.LetterBox.__init__ = orig_init
 
 
 def model_is_seg(model):
@@ -225,7 +247,7 @@ def find_images(images_dir):
 
 
 def convert(model_path, images_dir, out_dir, fmt="yolo", conf=0.25,
-            seg_as_detect=False, log=print, progress=None):
+            seg_as_detect=False, stretch=False, log=print, progress=None):
     """核心：加载模型 → 逐图推理 → 写标签。返回统计 dict。
 
     参数：
@@ -235,6 +257,7 @@ def convert(model_path, images_dir, out_dir, fmt="yolo", conf=0.25,
         fmt           : yolo / yolo-seg / coco
         conf          : 置信度阈值
         seg_as_detect : 分割模型输出检测框（开关）
+        stretch       : 直接拉伸到 320×320（适配非 letterbox 模型）
         log           : 日志回调 log(str)
         progress      : 进度回调 progress(当前, 总数)
 
@@ -264,6 +287,8 @@ def convert(model_path, images_dir, out_dir, fmt="yolo", conf=0.25,
     task_desc = "分割" if is_seg else "检测"
     log(f"加载模型：{model_path}（{task_desc}模型）")
     log(f"图片 {len(files)} 张，输出格式 {fmt}，置信度 {conf}")
+    if stretch:
+        log("已开启直接拉伸预处理（imgsz=320，适配非 letterbox 模型）。")
     if is_seg and seg_as_detect:
         log("已开启「分割模型输出检测框」：分割结果将转为外接矩形检测框。")
 
@@ -288,7 +313,10 @@ def convert(model_path, images_dir, out_dir, fmt="yolo", conf=0.25,
         rel_name = img_path.name
 
         try:
-            result = model(str(img_path), conf=conf, verbose=False)[0]
+            if stretch:
+                result = predict_stretch(model, str(img_path), conf=conf)
+            else:
+                result = model(str(img_path), conf=conf, verbose=False)[0]
         except Exception as exc:  # noqa: BLE001
             stats["fail"] += 1
             log(f"[失败] {img_path.name}：{exc}")
@@ -358,6 +386,8 @@ def main() -> None:
     parser.add_argument("--conf", "-c", type=float, default=CONF, help="置信度阈值，默认 0.25")
     parser.add_argument("--seg-as-detect", action="store_true", default=SEG_AS_DETECT,
                         help="分割模型输出检测框（取 mask 外接矩形）")
+    parser.add_argument("--stretch", action="store_true", default=STRETCH,
+                        help="直接拉伸到 320×320（适配非 letterbox 模型）")
     args = parser.parse_args()
 
     if not args.model:
@@ -378,6 +408,7 @@ def main() -> None:
             fmt=args.format,
             conf=args.conf,
             seg_as_detect=args.seg_as_detect,
+            stretch=args.stretch,
             log=log,
         )
     except KeyboardInterrupt:

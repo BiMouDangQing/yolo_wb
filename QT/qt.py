@@ -39,6 +39,8 @@ from modules.merge_labels import MergeLabelsModule
 from modules.overexposure import OverexposureModule
 from modules.quality import QualityModule
 from modules.predict_labels import PredictLabelsModule
+from modules.predict_filter import PredictFilterModule
+from modules.predict_map import PredictMapModule
 from modules.rename import RenameModule
 from modules.resize import ResizeModule
 from modules.split import SplitModule
@@ -389,6 +391,8 @@ MODULES = [
     MergeLabelsModule,
     MissLabelModule,
     PredictLabelsModule,
+    PredictFilterModule,
+    PredictMapModule,
     WhiteBalanceModule,
     DedupModule,
     QualityModule,
@@ -424,7 +428,6 @@ NAV_GROUPS = [
         "标签筛选",
         "标签挑选",
         "漏标检测",
-        "预测标注",
         "类别合并",
         "标签统一",
         "标签映射",
@@ -445,6 +448,11 @@ NAV_GROUPS = [
     ("视频", [
         "视频处理",
         "视频抽帧",
+    ]),
+    ("预测", [
+        "预测标注",
+        "预测筛选",
+        "预测映射",
     ]),
     ("数据集构建", [
         "数据集切分",
