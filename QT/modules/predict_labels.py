@@ -6,6 +6,7 @@
     - 导入 YOLO 模型（检测 / 分割）批量推理
     - 输出格式可选：YOLO 检测框 / YOLO 分割多边形 / COCO JSON
     - 开关「分割模型输出检测框」：即使导入分割模型，也输出目标检测框标签
+    - 目标类别过滤：只预测/输出指定类别（编号或名称），留空=全部类别
 """
 
 from pathlib import Path
@@ -48,7 +49,7 @@ class PredictLabelsWorker(QtCore.QThread):
     finished = Signal(int, int)       # (成功数, 失败数)
 
     def __init__(self, model_path, images_dir, out_dir, fmt, conf,
-                 seg_as_detect, stretch=False, parent=None):
+                 seg_as_detect, stretch=False, target_class="", parent=None):
         super().__init__(parent)
         self.model_path = model_path
         self.images_dir = images_dir
@@ -57,6 +58,7 @@ class PredictLabelsWorker(QtCore.QThread):
         self.conf = conf
         self.seg_as_detect = seg_as_detect
         self.stretch = stretch
+        self.target_class = target_class
 
     def run(self):
         mod = _load_tools_module("predict_labels")
@@ -69,6 +71,7 @@ class PredictLabelsWorker(QtCore.QThread):
                 conf=self.conf,
                 seg_as_detect=self.seg_as_detect,
                 stretch=self.stretch,
+                target_class=self.target_class,
                 log=self.log.emit,
                 progress=self.progress.emit,
             )
@@ -97,7 +100,7 @@ class PredictLabelsWorker(QtCore.QThread):
         thumbs = []
         labels = []
         from tools.predict_labels import load_model, model_is_seg, \
-            result_to_boxes, result_to_polygons, polygons_to_boxes
+            result_to_boxes, result_to_polygons, polygons_to_boxes, _keep_target
 
         try:
             model = load_model(self.model_path)
@@ -123,6 +126,7 @@ class PredictLabelsWorker(QtCore.QThread):
 
             if is_seg and not self.seg_as_detect:
                 polys = result_to_polygons(result)
+                polys = _keep_target(polys, names, self.target_class)
                 for cls, pts, _conf in polys:
                     pts_int = []
                     for i in range(0, len(pts), 2):
@@ -137,6 +141,7 @@ class PredictLabelsWorker(QtCore.QThread):
                     boxes = polygons_to_boxes(result_to_polygons(result))
                 else:
                     boxes = result_to_boxes(result)
+                boxes = _keep_target(boxes, names, self.target_class)
                 for cls, x1, y1, x2, y2, _conf in boxes:
                     cv2.rectangle(img, (int(x1), int(y1)), (int(x2), int(y2)),
                                   (0, 255, 0), 1)
@@ -224,6 +229,15 @@ class PredictLabelsModule(QtWidgets.QWidget):
         fmt_row.addStretch()
         layout.addLayout(fmt_row)
 
+        # 目标类别过滤
+        cls_row = QtWidgets.QHBoxLayout()
+        cls_row.addWidget(QtWidgets.QLabel("目标类别:"))
+        self.target_class_edit = QtWidgets.QLineEdit()
+        self.target_class_edit.setPlaceholderText("类别编号或名称（留空=全部类别）")
+        cls_row.addWidget(self.target_class_edit, 1)
+        cls_row.addStretch()
+        layout.addLayout(cls_row)
+
         # 分割模型输出检测框开关
         opt_row = QtWidgets.QHBoxLayout()
         self.seg_detect_check = QtWidgets.QCheckBox("分割模型输出检测框（取 mask 外接矩形）")
@@ -301,6 +315,7 @@ class PredictLabelsModule(QtWidgets.QWidget):
         if idx >= 0:
             self.fmt_combo.setCurrentIndex(idx)
         self.conf_spin.setValue(float(cfg.get("conf", 0.25)))
+        self.target_class_edit.setText(cfg.get("target_class", ""))
         self.seg_detect_check.setChecked(bool(cfg.get("seg_as_detect", False)))
         self.stretch_check.setChecked(bool(cfg.get("stretch", False)))
 
@@ -311,6 +326,7 @@ class PredictLabelsModule(QtWidgets.QWidget):
             "out_dir": self.out_edit.text().strip(),
             "format": self.fmt_combo.currentData(),
             "conf": self.conf_spin.value(),
+            "target_class": self.target_class_edit.text().strip(),
             "seg_as_detect": self.seg_detect_check.isChecked(),
             "stretch": self.stretch_check.isChecked(),
         })
@@ -342,6 +358,7 @@ class PredictLabelsModule(QtWidgets.QWidget):
             out_dir=out_dir,
             fmt=self.fmt_combo.currentData(),
             conf=self.conf_spin.value(),
+            target_class=self.target_class_edit.text().strip(),
             seg_as_detect=self.seg_detect_check.isChecked(),
             stretch=self.stretch_check.isChecked(),
         )

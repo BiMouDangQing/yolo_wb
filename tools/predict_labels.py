@@ -10,6 +10,7 @@
     - 输出格式：YOLO（检测框 / 分割多边形）、COCO（检测框 / 含分割）
     - 开关「分割模型输出检测框」：即使导入的是分割模型，也把预测结果转成
       目标检测框标签（取分割 mask 的外接矩形），而非多边形
+    - 目标类别过滤：只预测/输出指定类别（编号或名称），留空=全部类别
 
 用法:
     # YOLO 检测框输出
@@ -23,6 +24,9 @@
 
     # COCO 输出（含分割）
     python tools/predict_labels.py -m ./best-seg.pt -i ./images -o ./coco --format coco
+
+    # 只输出指定类别（编号或名称，留空=全部类别）
+    python tools/predict_labels.py -m ./best.pt -i ./images -o ./labels --class 0
 
 退出码:
     0   = 全部成功
@@ -48,6 +52,7 @@ FORMAT = "yolo"     # yolo / yolo-seg / coco
 CONF = 0.25         # 置信度阈值
 SEG_AS_DETECT = False  # 分割模型输出检测框（开关）
 STRETCH = False        # 直接拉伸到 320×320（适配非 letterbox 模型）
+TARGET_CLASS = ""      # 目标类别编号或名称（空字符串 = 全部类别）
 # ================================================================
 
 
@@ -94,6 +99,25 @@ def _names_to_dict(names):
     if isinstance(names, (list, tuple)):
         return {i: str(v) for i, v in enumerate(names)}
     return {}
+
+
+def _keep_target(items, names, target_class):
+    """按目标类别过滤 items（首元素为 class id，boxes / polys 通用）。
+
+    target_class 为空字符串 / None 时不过滤，原样返回；
+    纯数字字符串按 class id 匹配（int(target_class)）；
+    其余按类别名在 names 中反查 class id，查不到返回空列表（该图无该类别框）。
+    匹配语义与 predict_filter.py 的 _max_confidence 保持一致。
+    """
+    if target_class is None or target_class == "":
+        return items
+    if target_class.isdigit():
+        class_id = int(target_class)
+    else:
+        class_id = next((k for k, v in names.items() if v == target_class), None)
+        if class_id is None:
+            return []
+    return [item for item in items if item[0] == class_id]
 
 
 def result_to_boxes(result):
@@ -247,7 +271,8 @@ def find_images(images_dir):
 
 
 def convert(model_path, images_dir, out_dir, fmt="yolo", conf=0.25,
-            seg_as_detect=False, stretch=False, log=print, progress=None):
+            seg_as_detect=False, stretch=False, target_class="",
+            log=print, progress=None):
     """核心：加载模型 → 逐图推理 → 写标签。返回统计 dict。
 
     参数：
@@ -258,6 +283,7 @@ def convert(model_path, images_dir, out_dir, fmt="yolo", conf=0.25,
         conf          : 置信度阈值
         seg_as_detect : 分割模型输出检测框（开关）
         stretch       : 直接拉伸到 320×320（适配非 letterbox 模型）
+        target_class  : 目标类别编号或名称（空字符串 = 全部类别）
         log           : 日志回调 log(str)
         progress      : 进度回调 progress(当前, 总数)
 
@@ -287,6 +313,10 @@ def convert(model_path, images_dir, out_dir, fmt="yolo", conf=0.25,
     task_desc = "分割" if is_seg else "检测"
     log(f"加载模型：{model_path}（{task_desc}模型）")
     log(f"图片 {len(files)} 张，输出格式 {fmt}，置信度 {conf}")
+    if target_class:
+        log(f"目标类别：{target_class}")
+    else:
+        log("目标类别：全部类别")
     if stretch:
         log("已开启直接拉伸预处理（imgsz=320，适配非 letterbox 模型）。")
     if is_seg and seg_as_detect:
@@ -338,6 +368,10 @@ def convert(model_path, images_dir, out_dir, fmt="yolo", conf=0.25,
         else:
             boxes = result_to_boxes(result)
 
+        if target_class:
+            boxes = _keep_target(boxes, names, target_class)
+            polys = _keep_target(polys, names, target_class)
+
         if is_coco:
             if write_seg:
                 coco_records.append((rel_name, w, h, polys))
@@ -388,6 +422,8 @@ def main() -> None:
                         help="分割模型输出检测框（取 mask 外接矩形）")
     parser.add_argument("--stretch", action="store_true", default=STRETCH,
                         help="直接拉伸到 320×320（适配非 letterbox 模型）")
+    parser.add_argument("--class", dest="target_class", default=TARGET_CLASS,
+                        help="目标类别编号或名称，留空=全部类别")
     args = parser.parse_args()
 
     if not args.model:
@@ -409,6 +445,7 @@ def main() -> None:
             conf=args.conf,
             seg_as_detect=args.seg_as_detect,
             stretch=args.stretch,
+            target_class=args.target_class,
             log=log,
         )
     except KeyboardInterrupt:

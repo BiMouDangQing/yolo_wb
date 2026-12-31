@@ -4,6 +4,26 @@
 
 ---
 
+## 2026-12-31
+
+### 新增：预测标注「目标类别」过滤（`tools/predict_labels.py`、`QT/modules/predict_labels.py`）
+
+- **目的**：预测标注时只预测/输出指定的某一个类别，其余类别框/多边形全部丢弃；留空保持全部类别不变。
+- **核心逻辑**（`tools/predict_labels.py`）：
+  - 配置区新增 `TARGET_CLASS = ""`（空字符串 = 全部类别）。
+  - 新增辅助函数 `_keep_target(items, names, target_class)`：空值不过滤；纯数字字符串按 class id 匹配（`int(target_class)`）；其余按类别名在 `names` 中反查 class id，查不到返回空列表（该图无此类别框）。匹配语义与 `predict_filter.py` 的 `_max_confidence` 保持一致。
+  - `convert()` 新增参数 `target_class=""`（位于 `stretch` 之后、日志回调之前），拿到 `boxes` / `polys` 后调用 `_keep_target` 过滤，再写入标签与统计。
+  - 日志：非空记「目标类别：xxx」，否则「目标类别：全部类别」。
+  - `main()` 新增 argparse 参数 `--class`（`dest="target_class"`，`default=TARGET_CLASS`），传给 `convert`。
+- **前端**（`QT/modules/predict_labels.py`）：
+  - UI 新增「目标类别:」+ `QLineEdit`（placeholder「类别编号或名称（留空=全部类别）」）。
+  - `PredictLabelsWorker.__init__` 新增 `target_class` 参数，`run()` 透传给 `convert`。
+  - `_build_previews` 预览绘制时复用 `_keep_target` 按 `target_class` 过滤（分割与检测框分支均处理）。
+  - `_apply_config` / `_persist_config` 增补 `target_class` 字段（key `"target_class"`），`_start` 读取并传入。
+- **实测验证**：`python -m py_compile tools/predict_labels.py QT/modules/predict_labels.py` 通过；`python tools/predict_labels.py --help` 显示 `--class` 参数。
+
+---
+
 ## 2026-12-24
 
 ### 修复：数据集切分 / 汇总生成的 data.yaml 类别未映射
